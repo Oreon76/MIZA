@@ -1,0 +1,18 @@
+# Local / staging edge placeholder.
+# Production: replace :80 with the real domain and configure ACME email.
+
+:80 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle /health/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		respond "MIZA API" 200
+	}
+}

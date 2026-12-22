@@ -1,0 +1,121 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-miza}
+      POSTGRES_USER: ${POSTGRES_USER:-miza}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local}
+    ports:
+      - "5432:5432"
+    volumes:
+      - miza_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - miza_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_ENV: development
+      DEBUG: "false"
+      LOG_FORMAT: json
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-miza}:${POSTGRES_PASSWORD:-change-me-local}@postgres:5432/${POSTGRES_DB:-miza}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      BOT_MODE: ${BOT_MODE:-polling}
+      MINI_APP_URL: ${MINI_APP_URL:-}
+      BOT_WEBHOOK_URL: ${BOT_WEBHOOK_URL:-}
+      BOT_WEBHOOK_SECRET: ${BOT_WEBHOOK_SECRET:-}
+      DEFAULT_BUSINESS_SLUG: ${DEFAULT_BUSINESS_SLUG:-miza}
+      DEFAULT_BUSINESS_NAME: ${DEFAULT_BUSINESS_NAME:-МИЗА}
+      OWNER_TELEGRAM_IDS: ${OWNER_TELEGRAM_IDS:-[]}
+      CORS_ORIGINS: ${CORS_ORIGINS:-[]}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      SERVICE_PHOTOS_DIR: /service-photos
+      MASTER_PHOTOS_DIR: /master-photos
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../service-photos:/service-photos:ro
+      - ../master-photos:/master-photos:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    environment:
+      APP_ENV: development
+      DEBUG: "false"
+      LOG_FORMAT: json
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-miza}:${POSTGRES_PASSWORD:-change-me-local}@postgres:5432/${POSTGRES_DB:-miza}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      BOT_MODE: ${BOT_MODE:-polling}
+      MINI_APP_URL: ${MINI_APP_URL:-}
+      DEFAULT_BUSINESS_SLUG: ${DEFAULT_BUSINESS_SLUG:-miza}
+      NOTIFICATION_MAX_ATTEMPTS: ${NOTIFICATION_MAX_ATTEMPTS:-5}
+      NOTIFICATION_BATCH_SIZE: ${NOTIFICATION_BATCH_SIZE:-50}
+      NOTIFICATION_WORKER_INTERVAL_SECONDS: ${NOTIFICATION_WORKER_INTERVAL_SECONDS:-5}
+      NOTIFICATION_SCHEDULER_INTERVAL_SECONDS: ${NOTIFICATION_SCHEDULER_INTERVAL_SECONDS:-30}
+      NOTIFICATION_STALE_SECONDS: ${NOTIFICATION_STALE_SECONDS:-600}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["edge"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - miza_caddy_data:/data
+      - miza_caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  miza_postgres_data:
+  miza_redis_data:
+  miza_caddy_data:
+  miza_caddy_config:
